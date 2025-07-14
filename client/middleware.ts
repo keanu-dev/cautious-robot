@@ -138,6 +138,14 @@ export async function middleware(request: NextRequest) {
   console.log('Middleware checking path:', path);
   console.log('Token present:', !!token);
   
+  // Check if this is a mobile iframe request
+  const userAgent = request.headers.get('user-agent') || '';
+  const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent);
+  const referer = request.headers.get('referer');
+  const isInIframe = referer && referer !== request.url;
+  
+  console.log('Mobile iframe detection:', { isMobile, isInIframe, userAgent: userAgent.substring(0, 50) });
+  
   // No token, redirect to unauthorized
   if (!token) {
     console.log('No token found, redirecting to unauthorized');

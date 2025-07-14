@@ -7,15 +7,27 @@ import {
   PasswordResetConfirm,
   User
 } from './types';
+import { detectMobileIframe, logAuthState, getBestAvailableToken } from '../utils';
 
 class AuthService {
   private baseUrl = '/auth';
+
+  /**
+   * Check if user is authenticated
+   */
+  isAuthenticated(): boolean {
+    const token = getBestAvailableToken();
+    logAuthState('AuthService.isAuthenticated');
+    return !!token;
+  }
 
   /**
    * Log in a user
    */
   async login(credentials: LoginCredentials): Promise<AuthResponse> {
     try {
+      logAuthState('AuthService.login - before');
+      
       // ApiClient now automatically extracts data from success/message/data structure
       const response = await apiClient.post<AuthResponse>(`${this.baseUrl}/login`, credentials);
       console.log('Login response:', response);
@@ -42,10 +54,17 @@ class AuthService {
         
         // Pass the rememberMe flag to setToken to adjust cookie expiration
         apiClient.setToken(response.accessToken, !!credentials.rememberMe);
+        
+        // For mobile iframes, also ensure token is in sessionStorage
+        if (detectMobileIframe()) {
+          console.log('Mobile iframe detected - ensuring token in sessionStorage');
+          sessionStorage.setItem('token', response.accessToken);
+        }
       } else {
         console.error('No access token in response');
       }
       
+      logAuthState('AuthService.login - after');
       return response;
     } catch (error) {
       console.error('Login error:', error);
@@ -159,12 +178,7 @@ class AuthService {
     return apiClient.post<void>(`${this.baseUrl}/reset-password`, data);
   }
   
-  /**
-   * Check if user is authenticated
-   */
-  isAuthenticated(): boolean {
-    return !!apiClient.getToken();
-  }
+
 }
 
 // Export as singleton

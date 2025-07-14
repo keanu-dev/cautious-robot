@@ -62,6 +62,83 @@ export class ApiClient {
     );
   }
 
+  // Set token in localStorage and cookie
+  public setToken(token: string, rememberMe = false): void {
+    if (typeof window !== 'undefined') {
+      // Store in localStorage for existing code that depends on it
+      localStorage.setItem('token', token);
+      
+      // Also store in cookie for middleware to access 
+      // Middleware runs on the server and can't access localStorage,
+      // but can access cookies sent with the request
+      const isProduction = process.env.NODE_ENV === 'production';
+      
+      // Use longer expiration for "remember me" option
+      const expirationDays = rememberMe ? 30 : 7;
+
+      // Detect if we're in a mobile iframe context
+      const isMobileIframe = this.detectMobileIframe();
+      
+      if (isMobileIframe) {
+        console.log('Mobile iframe detected - using fallback token storage');
+        
+        // For mobile iframes, use more permissive cookie settings
+        // and add sessionStorage as backup
+        try {
+          Cookies.set('token', token, {
+            expires: expirationDays,
+            path: '/',
+            secure: false, // Allow HTTP for localhost testing
+            sameSite: 'lax' // More permissive for iframe contexts
+          });
+          
+          // Also store in sessionStorage as backup for mobile iframes
+          sessionStorage.setItem('token', token);
+          console.log('Token stored in sessionStorage for mobile iframe');
+        } catch (error) {
+          console.warn('Failed to set cookie in mobile iframe:', error);
+          // Fallback to sessionStorage only
+          sessionStorage.setItem('token', token);
+        }
+      } else {
+        // For iframe / cross-site scenarios we must use SameSite=None and Secure.
+        // Require HTTPS in all environments; if running on http://localhost the cookie
+        // will be ignored, but the client still has the token in localStorage.
+        Cookies.set('token', token, {
+          expires: expirationDays,
+          path: '/',
+          secure: true,
+          sameSite: 'none'
+        });
+      }
+    }
+  }
+
+  // Detect if we're in a mobile iframe context
+  private detectMobileIframe(): boolean {
+    if (typeof window === 'undefined') return false;
+    
+    try {
+      // Check if we're in an iframe
+      const isInIframe = window !== window.top && window.top !== null;
+      
+      // Check if we're on mobile
+      const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+      
+      // Check if we're in a cross-origin iframe
+      const isCrossOrigin = isInIframe && window.top !== null && window.location.origin !== window.top.location.origin;
+      
+      console.log('Iframe detection:', { isInIframe, isMobile, isCrossOrigin });
+      
+      return isInIframe && (isMobile || isCrossOrigin);
+    } catch (error) {
+      // If we can't access window.top due to cross-origin restrictions,
+      // assume we're in a problematic iframe context
+      console.log('Cross-origin iframe detected');
+      return true;
+    }
+  }
+
   // Get token from localStorage
   public getToken(): string | null {
     if (typeof window !== 'undefined') {
@@ -77,37 +154,18 @@ export class ApiClient {
           localStorage.setItem('token', cookieToken);
           return cookieToken;
         }
+        
+        // Check sessionStorage as fallback for mobile iframes
+        const sessionToken = sessionStorage.getItem('token');
+        if (sessionToken) {
+          localStorage.setItem('token', sessionToken);
+          return sessionToken;
+        }
       }
       
       return token;
     }
     return null;
-  }
-
-  // Set token in localStorage and cookie
-  public setToken(token: string, rememberMe = false): void {
-    if (typeof window !== 'undefined') {
-      // Store in localStorage for existing code that depends on it
-      localStorage.setItem('token', token);
-      
-      // Also store in cookie for middleware to access 
-      // Middleware runs on the server and can't access localStorage,
-      // but can access cookies sent with the request
-      const isProduction = process.env.NODE_ENV === 'production';
-      
-      // Use longer expiration for "remember me" option
-      const expirationDays = rememberMe ? 30 : 7;
-
-      // For iframe / cross-site scenarios we must use SameSite=None and Secure.
-      // Require HTTPS in all environments; if running on http://localhost the cookie
-      // will be ignored, but the client still has the token in localStorage.
-      Cookies.set('token', token, {
-        expires: expirationDays,
-        path: '/',
-        secure: true,
-        sameSite: 'none'
-      });
-    }
   }
 
   // Remove token from localStorage and cookie

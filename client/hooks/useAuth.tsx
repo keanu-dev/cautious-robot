@@ -42,10 +42,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const clearError = () => setError(null);
 
+  // Detect if we're in a mobile iframe context
+  const isMobileIframe = () => {
+    if (typeof window === 'undefined') return false;
+    
+    try {
+      const isInIframe = window !== window.top && window.top !== null;
+      const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+      const isCrossOrigin = isInIframe && window.top !== null && window.location.origin !== window.top.location.origin;
+      
+      return isInIframe && (isMobile || isCrossOrigin);
+    } catch (error) {
+      return true; // Assume problematic iframe context
+    }
+  };
+
   // Fetch user data on initial load
   useEffect(() => {
     const fetchUser = async () => {
       try {
+        // For mobile iframes, add a delay to allow token storage to complete
+        const mobileIframeDelay = isMobileIframe() ? 1000 : 0;
+        
+        if (mobileIframeDelay > 0) {
+          console.log('Mobile iframe detected - adding initialization delay');
+          await new Promise(resolve => setTimeout(resolve, mobileIframeDelay));
+        }
+        
         // Check if a token exists
         if (!authService.isAuthenticated()) {
           setUser(null);
