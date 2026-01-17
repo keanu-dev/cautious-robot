@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useInvoices } from "@/hooks/useInvoices";
+import { useInvoices, useCancelInvoice } from "@/hooks/useInvoices";
 import { useAuth } from "@/hooks/useAuth";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from "@/components/ui/table";
@@ -24,6 +24,8 @@ import { useCurrency } from '@/hooks/useCurrency';
 import { CurrencySelector } from '@/components/ui/currency-selector';
 import type { InvoiceStatus } from '@/lib/api/types';
 import { Badge } from '@/components/ui/badge';
+import { Plus } from 'lucide-react';
+import { useCompanyLogo } from '@/hooks/useCompanyAssets';
 
 export default function InvoicesPage() {
   const { user } = useAuth();
@@ -35,12 +37,16 @@ export default function InvoicesPage() {
   const { exportCsv } = useExportCsv();
   const { data: usersData } = useUsers();
   const usersMap = Array.isArray(usersData) ? usersData.reduce((acc, u) => { acc[u.id] = u; return acc; }, {}) : {};
-  const { selectedCurrency, setSelectedCurrency, convertAndFormat } = useCurrency();
+  const { selectedCurrency, setSelectedCurrency, convertAndFormat, formatInvoiceTotal } = useCurrency();
 
   const queryClient = useQueryClient();
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteInvoiceId, setDeleteInvoiceId] = useState<string | null>(null);
   const [sendNotification, setSendNotification] = useState(false);
+  
+  // Cancel invoice state
+  const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  const [cancelInvoiceId, setCancelInvoiceId] = useState<string | null>(null);
 
   const deleteMutation = useMutation({
     mutationFn: async ({ id, notify }: { id: string; notify: boolean }) => {
@@ -59,6 +65,8 @@ export default function InvoicesPage() {
     },
   });
 
+  const cancelMutation = useCancelInvoice();
+
   const handleExport = async () => {
     await exportCsv(async () => invoiceService.exportInvoicesCsv({ ...filters }), undefined, "invoices.csv");
   };
@@ -74,6 +82,33 @@ export default function InvoicesPage() {
     }
   };
 
+  const handleCancel = (id: string) => {
+    setCancelInvoiceId(id);
+    setCancelDialogOpen(true);
+  };
+
+  const confirmCancel = () => {
+    if (cancelInvoiceId) {
+      cancelMutation.mutate(cancelInvoiceId, {
+        onSuccess: () => {
+          toast({ 
+            title: 'Invoice cancelled', 
+            description: 'The invoice has been cancelled and all packages have been unlinked. These packages can now be included in new invoices.' 
+          });
+          setCancelDialogOpen(false);
+          setCancelInvoiceId(null);
+        },
+        onError: (error: any) => {
+          toast({ 
+            title: 'Error', 
+            description: error?.message || 'Failed to cancel invoice', 
+            variant: 'destructive' 
+          });
+        },
+      });
+    }
+  };
+
   const [printDialogOpen, setPrintDialogOpen] = useState(false);
   const [printInvoiceId, setPrintInvoiceId] = useState<string | null>(null);
 
@@ -82,6 +117,7 @@ export default function InvoicesPage() {
   const { data: printUser } = useUser(printInvoice?.userId);
   const { data: printCompany } = useMyAdminCompany();
   const { data: printPackages } = usePackagesByInvoiceId(printInvoiceId || '');
+  const { logoUrl: printLogoUrl, isUsingBanner: printIsUsingBanner } = useCompanyLogo(printCompany?.id);
 
   // Deduplicate and process items for print
   let printItems = printInvoice && Array.isArray(printInvoice.items) ? [...printInvoice.items] : [];
@@ -114,6 +150,11 @@ export default function InvoicesPage() {
     setPrintDialogOpen(true);
   };
 
+  // Helper function to check if invoice can be cancelled
+  const canCancelInvoice = (status: string) => {
+    return ['draft', 'issued', 'overdue'].includes(status);
+  };
+
   return (
     <div className="py-8">
       <h1 className="text-3xl font-bold mb-6">All Invoices</h1>
@@ -123,13 +164,21 @@ export default function InvoicesPage() {
             <CardTitle>Invoices</CardTitle>
             <CardDescription>View and manage all invoices for your company</CardDescription>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-muted-foreground">Currency:</span>
-            <CurrencySelector
-              value={selectedCurrency}
-              onValueChange={setSelectedCurrency}
-              size="sm"
-            />
+          <div className="flex items-center gap-4">
+            <Link href="/admin/invoices/create" passHref>
+              <Button size="sm" className="flex items-center gap-2">
+                <Plus className="h-4 w-4" />
+                Create Invoice
+              </Button>
+            </Link>
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-muted-foreground">Currency:</span>
+              <CurrencySelector
+                value={selectedCurrency}
+                onValueChange={setSelectedCurrency}
+                size="sm"
+              />
+            </div>
           </div>
         </CardHeader>
         <CardContent>
@@ -173,6 +222,7 @@ export default function InvoicesPage() {
                             <Badge variant={
                               inv.status === 'paid' ? 'success' : 
                               inv.status === 'overdue' ? 'destructive' : 
+                              inv.status === 'cancelled' ? 'destructive' :
                               inv.status === 'draft' ? 'outline' : 
                               'secondary'
                             }>
@@ -182,7 +232,7 @@ export default function InvoicesPage() {
                         </CardDescription>
                       </div>
                       <div className="text-lg font-semibold">
-                        {inv.totalAmount ? convertAndFormat(Number(inv.totalAmount)) : "-"}
+                        {inv.totalAmount ? formatInvoiceTotal(inv) : "-"}
                       </div>
                     </CardHeader>
                     <CardContent className="p-4 pt-2 space-y-2">
@@ -211,6 +261,11 @@ export default function InvoicesPage() {
                         <Button size="sm" variant="outline" onClick={() => handlePrint(inv.id)}>
                           Print
                         </Button>
+                        {canCancelInvoice(inv.status) && (
+                          <Button size="sm" variant="secondary" onClick={() => handleCancel(inv.id)}>
+                            Cancel
+                          </Button>
+                        )}
                         {inv.status === 'draft' && (
                           <Button size="sm" variant="destructive" onClick={() => handleDelete(inv.id)}>
                             Delete
@@ -251,10 +306,22 @@ export default function InvoicesPage() {
                             </Link>
                           ) : inv.userId}
                         </TableCell>
-                        <TableCell>{inv.status}</TableCell>
+                        <TableCell>
+                          {inv.status && (
+                            <Badge variant={
+                              inv.status === 'paid' ? 'success' : 
+                              inv.status === 'overdue' ? 'destructive' : 
+                              inv.status === 'cancelled' ? 'destructive' :
+                              inv.status === 'draft' ? 'outline' : 
+                              'secondary'
+                            }>
+                              {inv.status.charAt(0).toUpperCase() + inv.status.slice(1)}
+                            </Badge>
+                          )}
+                        </TableCell>
                         <TableCell>{inv.issueDate ? new Date(inv.issueDate).toLocaleDateString() : "-"}</TableCell>
                         <TableCell>{inv.dueDate ? new Date(inv.dueDate).toLocaleDateString() : "-"}</TableCell>
-                        <TableCell>{inv.totalAmount ? convertAndFormat(Number(inv.totalAmount)) : "-"}</TableCell>
+                        <TableCell>{inv.totalAmount ? formatInvoiceTotal(inv) : "-"}</TableCell>
                         <TableCell>
                           <div className="flex gap-2">
                             <Link href={`/admin/invoices/${inv.id}`} passHref legacyBehavior>
@@ -263,6 +330,11 @@ export default function InvoicesPage() {
                             <Button size="sm" variant="outline" onClick={() => handlePrint(inv.id)}>
                               Print
                             </Button>
+                            {canCancelInvoice(inv.status) && (
+                              <Button size="sm" variant="secondary" onClick={() => handleCancel(inv.id)}>
+                                Cancel
+                              </Button>
+                            )}
                             {inv.status === 'draft' && (
                               <Button size="sm" variant="destructive" onClick={() => handleDelete(inv.id)}>
                                 Delete
@@ -358,6 +430,8 @@ export default function InvoicesPage() {
               packages={printPackages || []}
               user={printUser}
               company={printCompany}
+              companyLogo={printLogoUrl}
+              isUsingBanner={printIsUsingBanner}
               buttonText="Download PDF"
               buttonProps={{ className: 'print-pdf-btn' }}
               onDownloadComplete={() => setPrintDialogOpen(false)}
@@ -365,6 +439,26 @@ export default function InvoicesPage() {
           ) : (
             <div className="py-8 text-center">Loading invoice data...</div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Cancel Invoice Dialog */}
+      <Dialog open={cancelDialogOpen} onOpenChange={setCancelDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Cancel Invoice?</DialogTitle>
+            <DialogDescription>
+              Are you sure you want to cancel this invoice? This action cannot be undone. 
+              Cancelled invoices will be excluded from all revenue calculations and statistics.
+              All packages will be unlinked from this invoice and can be included in new invoices.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCancelDialogOpen(false)}>Cancel</Button>
+            <Button variant="destructive" onClick={confirmCancel} disabled={cancelMutation.isPending}>
+              {cancelMutation.isPending ? 'Cancelling...' : 'Cancel Invoice'}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

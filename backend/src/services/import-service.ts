@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { parse } from 'csv-parse/sync';
+import * as Papa from 'papaparse';
 import { PackagesService } from './packages-service';
 import { UsersRepository } from '../repositories/users-repository';
 import { PackagesRepository } from '../repositories/packages-repository';
@@ -66,30 +66,49 @@ export class ImportService {
   }
 
   /**
-   * Parse CSV content
+   * Parse CSV content using PapaParse
    */
   parseCsv(csvContent: string): CsvPackageRecord[] {
     try {
       // Remove UTF-8 BOM if present (appears as "\uFEFF" at the start)
       const cleanContent = csvContent.replace(/^\uFEFF/, '');
-      
+
       // Debug - log first few characters for troubleshooting
       console.debug(`CSV first 50 chars: ${cleanContent.substring(0, 50)}`);
       console.debug(`CSV starts with BOM: ${csvContent.charCodeAt(0) === 0xFEFF}`);
-      
-      const records = parse(cleanContent, {
-        columns: true,
-        skip_empty_lines: true,
-        trim: true,
-        relaxColumnCount: true,  // Allow rows with inconsistent column counts
-        relaxQuotes: true,       // Be more forgiving of quotes
+
+      const parseResult = Papa.parse<CsvPackageRecord>(cleanContent, {
+        header: true,              // First row is header
+        skipEmptyLines: true,      // Skip empty lines
+        transformHeader: (header: string) => {
+          // Trim whitespace and quotes from headers
+          return header.trim().replace(/^["']|["']$/g, '');
+        },
+        transform: (value: string) => {
+          // Trim whitespace from values
+          return value.trim();
+        },
       });
-      
+
+      // Check for parsing errors
+      if (parseResult.errors && parseResult.errors.length > 0) {
+        console.warn('CSV parsing warnings:', parseResult.errors);
+      }
+
+      const records = parseResult.data;
+
       // Debug - output first record structure
       if (records.length > 0) {
+        console.debug(`CSV parsed ${records.length} records`);
         console.debug(`CSV first record keys: ${Object.keys(records[0])}`);
+      } else {
+        console.warn('CSV parsing returned 0 records', {
+          totalRows: cleanContent.split('\n').length,
+          firstLine: cleanContent.split('\n')[0],
+          parseResultMeta: parseResult.meta
+        });
       }
-      
+
       return records;
     } catch (error: any) {
       console.error(`CSV parsing error: ${error.message}`, {
@@ -212,10 +231,13 @@ export class ImportService {
       createdPackages: [],
     };
 
-    // Process each record
+    console.log(`[ImportService] Starting CSV import of ${records.length} records for company ${safeCompanyId}`);
+
+    // Process each record with better error handling and logging
     for (let i = 0; i < records.length; i++) {
       try {
         const record = records[i];
+        console.log(`[ImportService] Processing record ${i + 1}/${records.length}`);
         
         // Validate record
         const validation = csvPackageSchema.safeParse(record);
@@ -309,11 +331,13 @@ export class ImportService {
         }
 
         // Create the package
-        console.log(`Creating package with companyId: ${safeCompanyId}`);
+        console.log(`[ImportService] Creating package ${i + 1}/${records.length} with tracking: ${trackingNumber}`);
         const createdPackage = await this.packagesService.createPackage(packageData, safeCompanyId);
+        console.log(`[ImportService] Successfully created package ${i + 1}/${records.length}, ID: ${createdPackage.id}`);
         result.successCount++;
         result.createdPackages.push(createdPackage);
       } catch (error: any) {
+        console.error(`[ImportService] Failed to create package ${i + 1}/${records.length}:`, error.message);
         result.failedCount++;
         result.errors.push({
           row: i + 2, // +2 because row 1 is header and we are 0-indexed
@@ -321,6 +345,13 @@ export class ImportService {
         });
       }
     }
+
+    console.log(`[ImportService] CSV import completed: ${result.successCount} success, ${result.failedCount} failed, ${result.skippedCount} skipped out of ${result.totalRecords} total`);
+
+    // Add a small delay to ensure all async database operations complete
+    // This is critical in Docker/Render environments where process termination can be aggressive
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    console.log(`[ImportService] Database flush delay completed`);
 
     return result;
   }

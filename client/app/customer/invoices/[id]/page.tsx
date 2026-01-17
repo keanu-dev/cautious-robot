@@ -31,12 +31,12 @@ import { useUser } from "@/hooks/useUsers"
 import { useMyCompany } from "@/hooks/useCompanies"
 import InvoicePDFRenderer from "@/components/invoices/InvoicePDFRenderer"
 import { Skeleton } from "@/components/ui/skeleton"
-import { usePayWiPay, usePaymentAvailability } from "@/hooks/usePayWiPay"
+import { usePayWiPay, usePaymentAvailability, useWiPayStatus } from "@/hooks/usePayWiPay"
 import { useCompanySettings } from "@/hooks/useCompanySettings"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { useAuth } from "@/hooks/useAuth"
 import { useCurrency } from "@/hooks/useCurrency"
-import { 
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -44,6 +44,9 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { SupportedCurrency } from "@/lib/api/types"
+import { useCompanyLogo } from "@/hooks/useCompanyAssets"
+import { PayNowButton } from "@/components/invoices/PayNowButton"
+import { CurrencySelector } from "@/components/ui/currency-selector"
 
 // Define types for the payment history
 type PaymentHistory = {
@@ -167,119 +170,6 @@ function CompanyNameDisplay({ companyId }: { companyId: string }) {
   return <p className="text-base">{company.name}</p>;
 }
 
-// PayNowButton component
-function PayNowButton({ invoice }: { invoice: any }) {
-  const { initiate, isLoading, error } = usePayWiPay();
-  const { data: paymentSettings, isLoading: isLoadingPaymentSettings } = usePaymentAvailability();
-  const [showError, setShowError] = useState(false);
-  const [selectedCurrency, setSelectedCurrency] = useState<SupportedCurrency>('USD');
-  const { settings } = useCompanySettings();
-  
-  // Check if WiPay is enabled in company settings
-  const isWiPayEnabled = paymentSettings?.isEnabled;
-  
-  // Check if exchange rate is available
-  const hasExchangeRate = settings?.exchangeRateSettings?.exchangeRate > 0;
-  
-  // Get exchange rate settings
-  const exchangeRate = settings?.exchangeRateSettings?.exchangeRate || 150;
-  
-  const handlePayment = async () => {
-    if (!isWiPayEnabled) {
-      setShowError(true);
-      return;
-    }
-    
-    try {
-      await initiate({
-        invoiceId: invoice.id,
-        origin: 'SparrowX-Customer-Portal',
-        currency: selectedCurrency
-      });
-    } catch (err) {
-      console.error("Payment initiation error:", err);
-      setShowError(true);
-    }
-  };
-  
-  if (isLoadingPaymentSettings) {
-    return (
-      <div className="space-y-3 w-full">
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-4 w-3/4 mx-auto" />
-      </div>
-    );
-  }
-  
-  if (!isWiPayEnabled) {
-    return (
-      <div className="space-y-3 w-full">
-        <Button className="w-full" variant="outline" disabled>
-          <CreditCard className="mr-2 h-4 w-4" />
-          Online Payment Not Available
-        </Button>
-        <div className="text-xs text-muted-foreground text-center">
-          Online payments are not enabled. Please pay in person or contact support.
-        </div>
-      </div>
-    );
-  }
-  
-  return (
-    <div className="space-y-3 w-full">
-      {showError && (
-        <Alert variant="destructive" className="mb-4">
-          <AlertCircle className="h-4 w-4" />
-          <AlertTitle>Error</AlertTitle>
-          <AlertDescription>
-            {error || "There was a problem initiating the payment. Please try again or contact support."}
-          </AlertDescription>
-        </Alert>
-      )}
-      
-      {hasExchangeRate && (
-        <div className="mb-4">
-          <label className="text-sm font-medium mb-1 block">
-            Select Payment Currency
-          </label>
-          <Select 
-            value={selectedCurrency}
-            onValueChange={(value) => setSelectedCurrency(value as SupportedCurrency)}
-          >
-            <SelectTrigger className="w-full">
-              <SelectValue placeholder="Select Currency" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="USD">USD ($)</SelectItem>
-              <SelectItem value="JMD">JMD (J$)</SelectItem>
-            </SelectContent>
-          </Select>
-          
-          <div className="text-xs text-muted-foreground mt-1">
-            {selectedCurrency === 'JMD' ? (
-              <>Exchange rate: $1 USD = J${settings?.exchangeRateSettings?.exchangeRate || 150} JMD</>
-            ) : (
-              <>Prices shown in USD</>
-            )}
-          </div>
-        </div>
-      )}
-      
-      <Button 
-        className="w-full" 
-        onClick={handlePayment} 
-        disabled={isLoading}
-      >
-        <CreditCard className="mr-2 h-4 w-4" />
-        {isLoading ? "Processing..." : `Pay Now (${selectedCurrency})`}
-      </Button>
-      
-      <div className="text-xs text-muted-foreground text-center">
-        Secure payment processing provided by WiPay
-      </div>
-    </div>
-  );
-}
 
 export default function InvoiceDetailsPage({ params }: { params: Promise<{ id: string }> }) {
   // Unwrap params with React.use()
@@ -296,6 +186,42 @@ export default function InvoiceDetailsPage({ params }: { params: Promise<{ id: s
   // Get URL search params for payment result
   const searchParams = useSearchParams();
   const router = useRouter();
+  
+  // WiPay status processing
+  const { handleCallback } = useWiPayStatus();
+  
+  // Process WiPay callback
+  const processWiPayCallback = async (callbackData: any) => {
+    try {
+      console.log('Processing WiPay callback:', callbackData);
+      
+      // Call the backend to process the callback
+      const result = await handleCallback.mutateAsync(callbackData);
+      
+      if (result && result.success) {
+        setPaymentStatus(callbackData.status);
+        setPaymentMessage(result.message || callbackData.message);
+        setPaymentTransactionId(callbackData.transaction_id);
+        setShowPaymentModal(true);
+        
+        console.log('WiPay callback processed successfully:', result);
+      } else {
+        // Handle callback processing failure
+        setPaymentStatus('failed');
+        setPaymentMessage(result?.message || 'Payment processing failed');
+        setPaymentError('Failed to process payment callback');
+        setShowPaymentModal(true);
+        
+        console.error('WiPay callback processing failed:', result);
+      }
+    } catch (error) {
+      console.error('Error processing WiPay callback:', error);
+      setPaymentStatus('failed');
+      setPaymentMessage('An error occurred while processing the payment');
+      setPaymentError('Network or processing error');
+      setShowPaymentModal(true);
+    }
+  };
   
   // Refresh auth token on component mount
   useEffect(() => {
@@ -335,11 +261,16 @@ export default function InvoiceDetailsPage({ params }: { params: Promise<{ id: s
     
     // Only process if we have payment parameters and haven't processed them yet
     if (status && !hasProcessedCallback) {
-      setPaymentStatus(status);
-      setPaymentMessage(message);
-      setPaymentTransactionId(transactionId);
-      setShowPaymentModal(true);
       setHasProcessedCallback(true);
+      
+      // Process callback through backend
+      processWiPayCallback({
+        status,
+        message,
+        transaction_id: transactionId,
+        // Include all other query parameters that WiPay might send
+        ...Object.fromEntries(searchParams.entries())
+      });
       
       // Clean up URL parameters to avoid reprocessing on refresh
       // but preserve the invoice ID
@@ -347,7 +278,51 @@ export default function InvoiceDetailsPage({ params }: { params: Promise<{ id: s
       url.search = '';
       window.history.replaceState({}, '', url);
     }
-  }, [searchParams, hasProcessedCallback]);
+  }, [searchParams, hasProcessedCallback, handleCallback]);
+  
+  // Handle manual PDF download without using InvoicePDFRenderer
+  const handleManualPDFDownload = async (invoice: any) => {
+    try {
+      if (!invoice || !user || !company) {
+        console.error('Missing required data for PDF generation');
+        return;
+      }
+
+      // Import PDF generation dependencies
+      const { pdf } = await import('@react-pdf/renderer');
+      const InvoicePDF = (await import('@/components/invoices/InvoicePDF')).default;
+      const React = (await import('react')).default;
+
+      // Create PDF document
+      const pdfDocument = React.createElement(InvoicePDF, {
+        invoice,
+        packages: uniquePackages || [],
+        user,
+        company,
+        companyLogo: logoUrl,
+        isUsingBanner,
+        currency: selectedCurrency,
+        exchangeRateSettings: exchangeRateSettings || undefined
+      });
+
+      // Generate and download PDF
+      const blob = await pdf(pdfDocument).toBlob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `invoice-${invoice.invoiceNumber || invoice.id}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+
+      // Clean up
+      URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      
+      console.log('PDF downloaded successfully');
+    } catch (error) {
+      console.error('Error generating PDF:', error);
+    }
+  };
   
   // Fetch invoice data using the useInvoice hook
   const { data: invoice, isLoading, isError, error } = useInvoice(resolvedParams.id);
@@ -365,6 +340,7 @@ export default function InvoiceDetailsPage({ params }: { params: Promise<{ id: s
   
   // Fetch company data
   const { data: company } = useMyCompany();
+  const { logoUrl, isUsingBanner } = useCompanyLogo(company?.id);
 
   // Get status badge color based on status
   const getStatusBadgeColor = (status: string) => {
@@ -395,7 +371,7 @@ export default function InvoiceDetailsPage({ params }: { params: Promise<{ id: s
   }
 
   // Add currency conversion support
-  const { selectedCurrency, setSelectedCurrency, convertAndFormat, exchangeRateSettings } = useCurrency();
+  const { selectedCurrency, setSelectedCurrency, convertAndFormat, exchangeRateSettings, formatInvoiceTotal } = useCurrency();
 
   if (isLoading) {
     return <InvoiceDetailsSkeleton />
@@ -481,40 +457,22 @@ export default function InvoiceDetailsPage({ params }: { params: Promise<{ id: s
         </div>
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-2">
-            <Select
+            <CurrencySelector
               value={selectedCurrency}
-              onValueChange={(value: SupportedCurrency) => setSelectedCurrency(value)}
-            >
-              <SelectTrigger className="w-[100px]">
-                <SelectValue placeholder="Currency" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="USD">USD ($)</SelectItem>
-                <SelectItem value="JMD">JMD (J$)</SelectItem>
-              </SelectContent>
-            </Select>
+              onValueChange={setSelectedCurrency}
+              size="sm"
+            />
           </div>
           
-          {invoice && relatedPackages && user && company ? (
-            <InvoicePDFRenderer
-              invoice={invoice}
-              packages={relatedPackages}
-              user={user}
-              company={company}
-              buttonText="Download PDF"
-              currency={selectedCurrency}
-              exchangeRateSettings={exchangeRateSettings || undefined}
-            />
-          ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled
-            >
-              <Download className="mr-2 h-4 w-4" />
-              Loading PDF...
-            </Button>
-          )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => handleManualPDFDownload(invoice)}
+            disabled={!invoice || !user || !company}
+          >
+            <Download className="mr-2 h-4 w-4" />
+            Download PDF
+          </Button>
         </div>
       </div>
 
@@ -636,8 +594,8 @@ export default function InvoiceDetailsPage({ params }: { params: Promise<{ id: s
                           <TableRow key={item.id}>
                             <TableCell className="font-medium">{item.description}</TableCell>
                             <TableCell className="text-right">{item.quantity}</TableCell>
-                            <TableCell className="text-right">${parseFloat(item.unitPrice).toFixed(2)}</TableCell>
-                            <TableCell className="text-right">${parseFloat(item.lineTotal).toFixed(2)}</TableCell>
+                            <TableCell className="text-right">{convertAndFormat(parseFloat(item.unitPrice))}</TableCell>
+                            <TableCell className="text-right">{convertAndFormat(parseFloat(item.lineTotal))}</TableCell>
                           </TableRow>
                         ))
                       ) : (
@@ -652,15 +610,17 @@ export default function InvoiceDetailsPage({ params }: { params: Promise<{ id: s
                 <div className="mt-4 space-y-2">
                   <div className="flex justify-between">
                     <span className="text-sm text-muted-foreground">Subtotal</span>
-                    <span>${parseFloat(invoice.subtotal?.toString() || "0").toFixed(2)}</span>
+                    <span>{convertAndFormat(parseFloat(invoice.subtotal?.toString() || "0"))}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-sm text-muted-foreground">Tax</span>
-                    <span>${parseFloat(invoice.taxAmount?.toString() || "0").toFixed(2)}</span>
-                  </div>
+                  {parseFloat(invoice.taxAmount?.toString() || "0") > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-sm text-muted-foreground">Tax</span>
+                      <span>{convertAndFormat(parseFloat(invoice.taxAmount?.toString() || "0"))}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between font-medium">
                     <span>Total</span>
-                    <span>${parseFloat(invoice.totalAmount?.toString() || "0").toFixed(2)}</span>
+                    <span>{formatInvoiceTotal(invoice)}</span>
                   </div>
                 </div>
               </div>
@@ -700,7 +660,10 @@ export default function InvoiceDetailsPage({ params }: { params: Promise<{ id: s
                   </Button>
                 </div>
               ) : (
-                <PayNowButton invoice={invoice} />
+                <PayNowButton 
+                  invoice={invoice} 
+                  currency={selectedCurrency}
+                />
               )}
             </CardContent>
           </Card>

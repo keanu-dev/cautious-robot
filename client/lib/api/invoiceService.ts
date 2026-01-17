@@ -64,6 +64,7 @@ class InvoiceService {
           dateTo: params?.dateTo,
           sortBy: params?.sortBy,
           sortOrder: params?.sortOrder,
+          page: params?.page,
           limit: params?.limit,
           offset: params?.offset
         }
@@ -175,6 +176,14 @@ class InvoiceService {
     const params: any = {};
     if (options?.notify !== undefined) params.notify = options.notify;
     await apiClient.delete(`${this.baseUrl}/${cId}/invoices/${id}`, { params });
+  }
+
+  /**
+   * Cancel an invoice by ID
+   */
+  async cancelInvoice(id: string, companyId?: string): Promise<Invoice> {
+    const cId = companyId || await this.getCompanyId();
+    return apiClient.post<Invoice>(`${this.baseUrl}/${cId}/invoices/${id}/cancel`);
   }
 }
 

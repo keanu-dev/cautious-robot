@@ -8,26 +8,24 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { 
-  Table, 
-  TableBody, 
-  TableCell, 
-  TableHead, 
-  TableHeader, 
-  TableRow 
-} from "@/components/ui/table"
 import { Badge } from "@/components/ui/badge"
+import { ResponsiveTable } from "@/components/ui/responsive-table"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { useUserStatistics, useUserPackages, useCreatePreAlertWithDocuments } from "@/hooks";
 import { PreAlert, Package as PackageType } from "@/lib/api/types";
 import { useToast } from "@/components/ui/use-toast";
 import { FileUpload } from "@/components/ui/file-upload";
 import { ShippingInfoCard } from "@/components/customer/ShippingInfoCard";
+import { useCurrency } from "@/hooks/useCurrency";
+import { CurrencySelector } from "@/components/ui/currency-selector";
 
 export default function CustomerDashboard() {
   const router = useRouter();
   const { toast } = useToast();
   const [isLoading, setIsLoading] = useState(false);
+
+  // Currency conversion
+  const { selectedCurrency, setSelectedCurrency, convertAndFormat, convertAndFormatInvoiceTotal } = useCurrency();
   
   // Form state for pre-alert
   const [preAlertForm, setPreAlertForm] = useState({
@@ -162,17 +160,9 @@ export default function CustomerDashboard() {
 
   // Format status label for display
   const formatStatusLabel = (status: string) => {
-    return status.split('_').map(word => 
+    return status.split('_').map(word =>
       word.charAt(0).toUpperCase() + word.slice(1)
     ).join(' ');
-  };
-
-  // Format currency
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-    }).format(amount);
   };
 
   // Handle refresh
@@ -184,10 +174,18 @@ export default function CustomerDashboard() {
     <div className="flex flex-col gap-6">
       <div className="flex items-center justify-between">
         <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
-        <Button size="sm" onClick={handleRefresh}>
-          <RefreshCw className="mr-2 h-4 w-4" />
-          Refresh
-        </Button>
+        <div className="flex items-center gap-2">
+          <span className="text-sm text-muted-foreground">Currency:</span>
+          <CurrencySelector
+            value={selectedCurrency}
+            onValueChange={setSelectedCurrency}
+            size="sm"
+          />
+          <Button size="sm" onClick={handleRefresh}>
+            <RefreshCw className="mr-2 h-4 w-4" />
+            Refresh
+          </Button>
+        </div>
       </div>
 
       {statsError && (
@@ -226,7 +224,7 @@ export default function CustomerDashboard() {
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Pre-Alerts</CardTitle>
+            <CardTitle className="text-sm font-medium">Pending Pre-Alerts</CardTitle>
             <AlertCircle className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
@@ -238,9 +236,9 @@ export default function CustomerDashboard() {
             ) : (
               <>
                 <div className="text-2xl font-bold">
-                  {statistics?.packagesByStatus?.pre_alert || 0}
+                  {statistics?.pendingPreAlerts || 0}
                 </div>
-                <p className="text-xs text-muted-foreground">Registered packages</p>
+                <p className="text-xs text-muted-foreground">Pending pre-alerts</p>
               </>
             )}
           </CardContent>
@@ -280,9 +278,9 @@ export default function CustomerDashboard() {
             ) : (
               <>
                 <div className="text-2xl font-bold">
-                  {statistics?.outstandingInvoices 
-                    ? formatCurrency(statistics.outstandingInvoices.amount) 
-                    : '$0.00'}
+                  {statistics?.outstandingInvoices
+                    ? convertAndFormat(statistics.outstandingInvoices.amount)
+                    : convertAndFormat(0)}
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {statistics?.outstandingInvoices?.count || 0} unpaid invoices
@@ -324,30 +322,43 @@ export default function CustomerDashboard() {
                 No packages found. Create a pre-alert to get started.
               </div>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Tracking #</TableHead>
-                    <TableHead>Description</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Date</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {packagesData?.map((pkg: PackageType) => (
-                    <TableRow key={pkg.id}>
-                      <TableCell className="font-medium">{pkg.internalTrackingId}</TableCell>
-                      <TableCell>{pkg.description}</TableCell>
-                      <TableCell>
-                        <Badge className={getStatusBadgeColor(pkg.status)}>
-                          {formatStatusLabel(pkg.status)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>{formatDate(pkg.createdAt)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <ResponsiveTable
+                data={packagesData || []}
+                keyExtractor={(pkg) => pkg.id}
+                loading={packagesLoading}
+                emptyMessage="No packages found. Create a pre-alert to get started."
+                columns={[
+                  {
+                    header: "Tracking #",
+                    accessorKey: "trackingNumber",
+                    className: "font-medium",
+                    cardLabel: "Tracking Number"
+                  },
+                  {
+                    header: "Description",
+                    accessorKey: "description"
+                  },
+                  {
+                    header: "Status",
+                    accessorKey: "status",
+                    cell: (pkg) => (
+                      <Badge className={getStatusBadgeColor(pkg.status)}>
+                        {formatStatusLabel(pkg.status)}
+                      </Badge>
+                    )
+                  },
+                  {
+                    header: "Date",
+                    accessorKey: "createdAt",
+                    cell: (pkg) => formatDate(pkg.createdAt)
+                  }
+                ]}
+                cardClassName="hover:bg-muted/50 cursor-pointer"
+                onRowClick={(pkg) => {
+                  // Navigate to package details (optional)
+                  window.location.href = `/customer/packages/${pkg.id}`;
+                }}
+              />
             )}
           </CardContent>
           <CardFooter>
@@ -508,7 +519,7 @@ export default function CustomerDashboard() {
                       <p className="text-sm text-muted-foreground">Date: {formatDate(payment.date)}</p>
                     </div>
                     <div className="flex items-center gap-2">
-                      <p className="text-sm font-bold">{formatCurrency(payment.amount)}</p>
+                      <p className="text-sm font-bold">{convertAndFormat(payment.amount)}</p>
                       <Badge variant="outline" className="bg-green-50 text-green-700">Paid</Badge>
                     </div>
                   </div>

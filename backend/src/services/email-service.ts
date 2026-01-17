@@ -8,10 +8,33 @@ export class EmailService {
   private transporter: nodemailer.Transporter;
   private fromEmail: string;
 
+  private getTemplatePath(filename: string): string {
+    // Try multiple possible template locations
+    const possiblePaths = [
+      // If templates were copied to dist/templates during build
+      path.join(__dirname, '../templates', filename),
+      // If running from development src/services
+      path.join(__dirname, '../templates', filename),
+      // If running from production dist/services but templates in src
+      path.join(__dirname, '../../../templates', filename),
+      // If running from production dist/services and templates in src/templates
+      path.join(__dirname, '../../src/templates', filename),
+    ];
+
+    for (const templatePath of possiblePaths) {
+      if (fs.existsSync(templatePath)) {
+        return templatePath;
+      }
+    }
+
+    // If no template found, throw a more descriptive error
+    throw new Error(`Template not found: ${filename}. Searched in: ${possiblePaths.join(', ')}`);
+  }
+
   constructor() {
     // For production, you'd configure real email settings
     // For development, you might use a service like Ethereal (fake SMTP service) or a real service
-    this.fromEmail = process.env.EMAIL_FROM || 'noreply@cautious-robot.com';
+    this.fromEmail = process.env.EMAIL_FROM || 'noreply@sparrowx.com';
 
     // Check if we're in development
     if (process.env.NODE_ENV === 'development') {
@@ -46,7 +69,7 @@ export class EmailService {
       const fullResetUrl = `${resetUrl}?token=${resetToken}`;
       
       // Load the email template
-      const templatePath = path.join(__dirname, '../templates/reset-password.html');
+      const templatePath = this.getTemplatePath('reset-password.html');
       const templateSource = fs.readFileSync(templatePath, 'utf8');
       
       // Compile the template
@@ -61,7 +84,7 @@ export class EmailService {
       
       // Send the email
       await this.transporter.sendMail({
-        from: `"Cautious Robot" <${this.fromEmail}>`,
+        from: `"SparrowX" <${this.fromEmail}>`,
         to,
         subject: 'Reset Your Password',
         html
@@ -78,7 +101,7 @@ export class EmailService {
   async sendPasswordChangedEmail(to: string, firstName: string): Promise<void> {
     try {
       // Load the email template
-      const templatePath = path.join(__dirname, '../templates/password-changed.html');
+      const templatePath = this.getTemplatePath('password-changed.html');
       const templateSource = fs.readFileSync(templatePath, 'utf8');
       
       // Compile the template
@@ -92,7 +115,7 @@ export class EmailService {
       
       // Send the email
       await this.transporter.sendMail({
-        from: `"Cautious Robot" <${this.fromEmail}>`,
+        from: `"SparrowX" <${this.fromEmail}>`,
         to,
         subject: 'Your Password Has Been Changed',
         html
@@ -109,7 +132,7 @@ export class EmailService {
   async sendCompanyInvitation(to: string, invitationLink: string): Promise<void> {
     try {
       // Load the email template
-      const templatePath = path.join(__dirname, '../templates/company-invitation.html');
+      const templatePath = this.getTemplatePath('company-invitation.html');
       const templateSource = fs.readFileSync(templatePath, 'utf8');
       
       // Compile the template
@@ -123,7 +146,7 @@ export class EmailService {
       
       // Send the email
       await this.transporter.sendMail({
-        from: `"Cautious Robot" <${this.fromEmail}>`,
+        from: `"SparrowX" <${this.fromEmail}>`,
         to,
         subject: 'Invitation to Register Your Company',
         html
@@ -140,7 +163,7 @@ export class EmailService {
   async sendWelcomeEmail(to: string, firstName: string): Promise<void> {
     try {
       // Load the email template
-      const templatePath = path.join(__dirname, '../templates/company-welcome.html');
+      const templatePath = this.getTemplatePath('company-welcome.html');
       const templateSource = fs.readFileSync(templatePath, 'utf8');
       
       // Compile the template
@@ -149,15 +172,15 @@ export class EmailService {
       // Replace variables in the template
       const html = template({
         firstName,
-        loginUrl: `${process.env.FRONTEND_URL}/login`,
+        loginUrl: `${process.env.CLIENT_URL}/`,
         year: new Date().getFullYear()
       });
       
       // Send the email
       await this.transporter.sendMail({
-        from: `"Cautious Robot" <${this.fromEmail}>`,
+        from: `"SparrowX" <${this.fromEmail}>`,
         to,
-        subject: 'Welcome to Cautious Robot!',
+        subject: 'Welcome to SparrowX!',
         html
       });
     } catch (error) {
@@ -184,7 +207,7 @@ export class EmailService {
   ): Promise<void> {
     try {
       // Load the email template
-      const templatePath = path.join(__dirname, '../templates/package-added.html');
+      const templatePath = this.getTemplatePath('package-added.html');
       const templateSource = fs.readFileSync(templatePath, 'utf8');
       
       // Compile the template
@@ -198,14 +221,14 @@ export class EmailService {
         description: packageData.description || 'No description provided',
         weight: packageData.weight || 'N/A',
         dateAdded: packageData.dateAdded,
-        packageUrl: `${process.env.FRONTEND_URL}/packages/${packageData.packageId}`,
-        companyName: packageData.companyName || 'Cautious Robot',
+        packageUrl: `${process.env.CLIENT_URL}/customer/packages/${packageData.packageId}`,
+        companyName: packageData.companyName || 'SparrowX',
         year: new Date().getFullYear()
       });
       
       // Send the email
       await this.transporter.sendMail({
-        from: `"${packageData.companyName || 'Cautious Robot'}" <${this.fromEmail}>`,
+        from: `"${packageData.companyName || 'SparrowX'}" <${this.fromEmail}>`,
         to,
         subject: 'New Package Added',
         html
@@ -235,7 +258,7 @@ export class EmailService {
   ): Promise<void> {
     try {
       // Load the email template
-      const templatePath = path.join(__dirname, '../templates/prealert-matched.html');
+      const templatePath = this.getTemplatePath('prealert-matched.html');
       const templateSource = fs.readFileSync(templatePath, 'utf8');
       
       // Compile the template
@@ -250,14 +273,14 @@ export class EmailService {
         description: matchData.description || 'No description provided',
         status: matchData.status,
         receivedDate: matchData.receivedDate || 'N/A',
-        packageUrl: `${process.env.FRONTEND_URL}/packages/${matchData.packageId}`,
-        companyName: matchData.companyName || 'Cautious Robot',
+        packageUrl: `${process.env.CLIENT_URL}/customer/packages/${matchData.packageId}`,
+        companyName: matchData.companyName || 'SparrowX',
         year: new Date().getFullYear()
       });
       
       // Send the email
       await this.transporter.sendMail({
-        from: `"${matchData.companyName || 'Cautious Robot'}" <${this.fromEmail}>`,
+        from: `"${matchData.companyName || 'SparrowX'}" <${this.fromEmail}>`,
         to,
         subject: 'Pre-Alert Matched to Package',
         html
@@ -287,7 +310,7 @@ export class EmailService {
   ): Promise<void> {
     try {
       // Load the email template
-      const templatePath = path.join(__dirname, '../templates/invoice-generated.html');
+      const templatePath = this.getTemplatePath('invoice-generated.html');
       const templateSource = fs.readFileSync(templatePath, 'utf8');
       
       // Compile the template
@@ -302,14 +325,14 @@ export class EmailService {
         status: invoiceData.status,
         amount: invoiceData.amount,
         packageCount: invoiceData.packageCount,
-        invoiceUrl: `${process.env.FRONTEND_URL}/invoices/${invoiceData.invoiceId}`,
-        companyName: invoiceData.companyName || 'Cautious Robot',
+        invoiceUrl: `${process.env.CLIENT_URL}/customer/invoices/${invoiceData.invoiceId}`,
+        companyName: invoiceData.companyName || 'SparrowX',
         year: new Date().getFullYear()
       });
       
       // Send the email
       await this.transporter.sendMail({
-        from: `"${invoiceData.companyName || 'Cautious Robot'}" <${this.fromEmail}>`,
+        from: `"${invoiceData.companyName || 'SparrowX'}" <${this.fromEmail}>`,
         to,
         subject: 'New Invoice Generated',
         html
@@ -347,7 +370,7 @@ export class EmailService {
   ): Promise<void> {
     try {
       // Load the email template
-      const templatePath = path.join(__dirname, '../templates/payment-confirmation.html');
+      const templatePath = this.getTemplatePath('payment-confirmation.html');
       const templateSource = fs.readFileSync(templatePath, 'utf8');
       
       // Compile the template
@@ -396,9 +419,9 @@ export class EmailService {
         paymentDate: paymentData.paymentDate,
         transactionId: paymentData.transactionId || 'N/A',
         status: paymentData.status,
-        invoiceUrl: `${process.env.FRONTEND_URL}/invoices/${paymentData.invoiceId}`,
-        receiptUrl: `${process.env.FRONTEND_URL}/payments/${paymentData.paymentId}`,
-        companyName: paymentData.companyName || 'Cautious Robot',
+        invoiceUrl: `${process.env.CLIENT_URL}/customer/invoices/${paymentData.invoiceId}`,
+        receiptUrl: `${process.env.CLIENT_URL}/customer/payments/${paymentData.paymentId}`,
+        companyName: paymentData.companyName || 'SparrowX',
         year: new Date().getFullYear(),
         
         // Currency information
@@ -412,7 +435,7 @@ export class EmailService {
       
       // Send the email
       await this.transporter.sendMail({
-        from: `"${paymentData.companyName || 'Cautious Robot'}" <${this.fromEmail}>`,
+        from: `"${paymentData.companyName || 'SparrowX'}" <${this.fromEmail}>`,
         to,
         subject: 'Payment Confirmation',
         html

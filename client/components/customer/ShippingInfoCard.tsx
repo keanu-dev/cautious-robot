@@ -7,6 +7,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Separator } from "@/components/ui/separator";
 import { useCompanyShipping, formatShippingAddress } from "@/hooks/useCompanyShipping";
 import { useToast } from "@/hooks/use-toast";
+import { copyTextWithFeedback } from "@/lib/utils/copy";
 
 export function ShippingInfoCard() {
   const { data: shippingData, isLoading, error } = useCompanyShipping();
@@ -18,23 +19,19 @@ export function ShippingInfoCard() {
 
     const formattedAddress = formatShippingAddress(shippingData);
     
-    try {
-      await navigator.clipboard.writeText(formattedAddress);
+    const result = await copyTextWithFeedback(formattedAddress);
+    
+    if (result.success) {
       setCopied(true);
-      toast({
-        title: "Address copied",
-        description: "Shipping address has been copied to clipboard",
-      });
-      
       // Reset copied state after 2 seconds
       setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      toast({
-        title: "Failed to copy",
-        description: "Could not copy address to clipboard",
-        variant: "destructive",
-      });
     }
+    
+    toast({
+      title: result.title,
+      description: result.description,
+      variant: result.variant,
+    });
   };
 // cleanup
   if (isLoading) {
@@ -130,7 +127,7 @@ export function ShippingInfoCard() {
                 </div>
               </div>
               <div className="absolute top-2 right-2">
-                <Badge variant="outline" className="text-xs bg-background/80 backdrop-blur-sm">
+                <Badge variant="outline" className="text-xs bg-background/80 backdrop-blur-sm hidden sm:flex">
                   <Info className="h-3 w-3 mr-1" />
                   Shipping Address
                 </Badge>
@@ -143,7 +140,7 @@ export function ShippingInfoCard() {
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <Badge variant="secondary" className="text-xs font-medium">
-                    Your PrefID
+                    Your Shipping ID
                   </Badge>
                   <span className="text-sm font-mono font-semibold text-primary">
                     {shippingData?.user.prefId}

@@ -1,10 +1,10 @@
 "use client";
 import { useParams } from "next/navigation";
-import { useInvoice, useDownloadInvoicePdf } from "@/hooks/useInvoices";
+import { useInvoice, useDownloadInvoicePdf, useCancelInvoice } from "@/hooks/useInvoices";
 import { useGenerateInvoicePdf } from "@/hooks/useGenerateInvoicePdf";
 import { useState } from "react";
 import Link from 'next/link';
-import { usePackages, useUpdatePackageStatus } from '@/hooks/usePackages';
+import { usePackages, useUpdatePackageStatus, useBulkUpdatePackageStatus } from '@/hooks/usePackages';
 import { useUser } from '@/hooks/useUsers';
 import { Button } from '@/components/ui/button';
 import { ArrowLeft } from 'lucide-react';
@@ -39,6 +39,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useCompanyLogo } from "@/hooks/useCompanyAssets";
+import { CurrencySelector } from "@/components/ui/currency-selector";
 
 function CustomerNameDisplay({ userId }: { userId: string }) {
   const { data: user, isLoading } = useUser(userId);
@@ -61,6 +63,7 @@ function getStatusBadgeColor(status: string) {
     case "paid": return "bg-green-500";
     case "unpaid": return "bg-amber-500";
     case "overdue": return "bg-red-500";
+    case "cancelled": return "bg-red-500";
     case "draft": return "bg-gray-500";
     case "pre_alert": return "bg-gray-500";
     case "received": return "bg-blue-500";
@@ -77,6 +80,7 @@ function getStatusLabel(status: string) {
     case "paid": return "Paid";
     case "unpaid": return "Unpaid";
     case "overdue": return "Overdue";
+    case "cancelled": return "Cancelled";
     case "draft": return "Draft";
     case "pre_alert": return "Pre-Alert";
     case "received": return "Received";
@@ -101,13 +105,15 @@ export default function InvoiceDetailPage() {
   const { data: packages, isLoading: packagesLoading, refetch: refetchPackages } = usePackagesByInvoiceId(invoiceId as string);
   const { data: customer, isLoading: customerLoading } = useUser(invoice?.userId as string);
   const { data: company } = useMyAdminCompany();
+  const { logoUrl, isUsingBanner } = useCompanyLogo(company?.id);
   const downloadPdfMutation = useDownloadInvoicePdf();
   const { generatePdf, isLoading: isPdfLoading } = useGenerateInvoicePdf(invoiceId || "");
   const { toast } = useToast();
   const updatePackageStatus = useUpdatePackageStatus();
+  const bulkUpdatePackageStatus = useBulkUpdatePackageStatus();
   
   // Currency conversion
-  const { selectedCurrency, setSelectedCurrency, convertAndFormat, convert, exchangeRateSettings } = useCurrency();
+  const { selectedCurrency, setSelectedCurrency, convertAndFormat, convert, exchangeRateSettings, formatInvoiceTotal } = useCurrency();
   
   // Payment form state
   const [showPaymentDialog, setShowPaymentDialog] = useState(false);
@@ -115,9 +121,42 @@ export default function InvoiceDetailPage() {
   // Deliver packages modal state
   const [showDeliverModal, setShowDeliverModal] = useState(false);
   
+  // Cancel invoice state
+  const [showCancelDialog, setShowCancelDialog] = useState(false);
+  const cancelMutation = useCancelInvoice();
+  
   // Prefill payment amount with total invoice amount
   const handleOpenPaymentDialog = () => {
     setShowPaymentDialog(true);
+  };
+
+  // Handle cancel invoice
+  const handleCancelInvoice = () => {
+    if (!invoice?.id) return;
+    
+    cancelMutation.mutate(invoice.id, {
+      onSuccess: () => {
+        toast({
+          title: "Invoice cancelled",
+          description: "The invoice has been cancelled and all packages have been unlinked. These packages can now be included in new invoices.",
+        });
+        setShowCancelDialog(false);
+        refetch(); // Refresh invoice data
+        refetchPackages(); // Refresh packages data to show they're no longer linked
+      },
+      onError: (error: any) => {
+        toast({
+          title: "Error",
+          description: error?.message || "Failed to cancel invoice",
+          variant: "destructive",
+        });
+      },
+    });
+  };
+
+  // Helper function to check if invoice can be cancelled
+  const canCancelInvoice = (status: string) => {
+    return ['draft', 'issued', 'overdue'].includes(status);
   };
 
   // Remove deduplication and recalculation logic
@@ -131,21 +170,72 @@ export default function InvoiceDetailPage() {
     ? packages.filter((pkg, idx, arr) => arr.findIndex(p => p.id === pkg.id) === idx)
     : [];
 
+  // Helper function to check if packages need to be marked as ready for pickup
+  const hasPackagesNotReadyForPickup = uniquePackages.some(pkg => pkg.status !== 'ready_for_pickup' && pkg.status !== 'delivered');
+
+  // Helper function to check if packages need to be marked as delivered
+  const hasPackagesNotDelivered = uniquePackages.some(pkg => pkg.status !== 'delivered');
+
+  // Handle marking packages as ready for pickup
+  const handleMarkAsReadyForPickup = async () => {
+    if (!uniquePackages.length) return;
+
+    const packagesToUpdate = uniquePackages.filter(pkg => pkg.status !== 'ready_for_pickup' && pkg.status !== 'delivered');
+
+    if (packagesToUpdate.length === 0) {
+      toast({
+        title: "No packages to update",
+        description: "All packages are already ready for pickup or delivered.",
+      });
+      return;
+    }
+
+    try {
+      await bulkUpdatePackageStatus.mutateAsync({
+        packageIds: packagesToUpdate.map(pkg => pkg.id),
+        status: 'ready_for_pickup',
+        sendNotification: true
+      });
+
+      // Refresh packages data
+      refetchPackages();
+
+      // Show success message
+      toast({
+        title: "Packages marked as ready for pickup",
+        description: `Successfully marked ${packagesToUpdate.length} package(s) as ready for pickup.`,
+      });
+    } catch (error) {
+      console.error('Error marking packages as ready for pickup:', error);
+      toast({
+        title: "Error",
+        description: "Failed to mark packages as ready for pickup. Please try again.",
+        variant: "destructive",
+      });
+    }
+  };
+
   // Handle marking packages as delivered
   const handleMarkAsDelivered = async () => {
     if (!uniquePackages.length) return;
-    
+
+    const packagesToUpdate = uniquePackages.filter(pkg => pkg.status !== 'delivered');
+
+    if (packagesToUpdate.length === 0) {
+      toast({
+        title: "No packages to update",
+        description: "All packages are already delivered.",
+      });
+      return;
+    }
+
     try {
-      // Mark all packages as delivered
-      await Promise.all(
-        uniquePackages.map(pkg => 
-          updatePackageStatus.mutateAsync({
-            id: pkg.id,
-            status: 'delivered',
-            sendNotification: true
-          })
-        )
-      );
+      // Mark undelivered packages as delivered
+      await bulkUpdatePackageStatus.mutateAsync({
+        packageIds: packagesToUpdate.map(pkg => pkg.id),
+        status: 'delivered',
+        sendNotification: true
+      });
       
       // Refresh packages data
       refetchPackages();
@@ -156,7 +246,7 @@ export default function InvoiceDetailPage() {
       // Show success message
       toast({
         title: "Packages marked as delivered",
-        description: `Successfully marked ${uniquePackages.length} package(s) as delivered.`,
+        description: `Successfully marked ${packagesToUpdate.length} package(s) as delivered.`,
       });
     } catch (error) {
       console.error('Error marking packages as delivered:', error);
@@ -211,25 +301,25 @@ export default function InvoiceDetailPage() {
         </div>
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-2">
-            <Select
+            <CurrencySelector
               value={selectedCurrency}
-              onValueChange={(value: SupportedCurrency) => setSelectedCurrency(value)}
-            >
-              <SelectTrigger className="w-[100px]">
-                <SelectValue placeholder="Currency" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="USD">USD ($)</SelectItem>
-                <SelectItem value="JMD">JMD (J$)</SelectItem>
-              </SelectContent>
-            </Select>
+              onValueChange={setSelectedCurrency}
+              size="sm"
+            />
           </div>
-          {invoice && customer && company ? (
+          {invoice?.status === 'cancelled' ? (
+            <Button variant="outline" size="sm" disabled>
+              <Printer className="mr-2 h-4 w-4" />
+              Cancelled - Cannot Print
+            </Button>
+          ) : invoice && customer && company ? (
             <InvoicePDFRenderer
               invoice={{ ...invoice, items }}
               packages={packages || []}
               user={customer}
               company={company}
+              companyLogo={logoUrl}
+              isUsingBanner={isUsingBanner}
               buttonText="Print"
               buttonProps={{ className: 'print-pdf-btn' }}
               onDownloadComplete={() => {}}
@@ -240,6 +330,11 @@ export default function InvoiceDetailPage() {
             <Button variant="outline" size="sm" disabled>
               <Printer className="mr-2 h-4 w-4" />
               Print
+            </Button>
+          )}
+          {canCancelInvoice(invoice.status) && (
+            <Button variant="destructive" size="sm" onClick={() => setShowCancelDialog(true)}>
+              Cancel Invoice
             </Button>
           )}
           <Button variant="secondary" disabled>Email to Customer</Button>
@@ -294,7 +389,54 @@ export default function InvoiceDetailPage() {
               </div>
               <Separator />
               <div>
-                <h3 className="mb-4 text-base font-medium">Related Packages</h3>
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="text-base font-medium">Related Packages</h3>
+                  <div className="flex gap-2">
+                    {/* Action button for 'issued' status - mark packages as ready for pickup */}
+                    {invoice?.status === 'issued' && hasPackagesNotReadyForPickup && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleMarkAsReadyForPickup}
+                        disabled={bulkUpdatePackageStatus.isPending}
+                        className="flex items-center gap-2"
+                      >
+                        {bulkUpdatePackageStatus.isPending ? (
+                          <>
+                            <div className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                            Updating...
+                          </>
+                        ) : (
+                          <>
+                            📦 Mark All as Ready for Pickup
+                          </>
+                        )}
+                      </Button>
+                    )}
+
+                    {/* Action button for 'paid' status - mark undelivered packages as delivered */}
+                    {invoice?.status === 'paid' && hasPackagesNotDelivered && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleMarkAsDelivered}
+                        disabled={bulkUpdatePackageStatus.isPending}
+                        className="flex items-center gap-2"
+                      >
+                        {bulkUpdatePackageStatus.isPending ? (
+                          <>
+                            <div className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                            Updating...
+                          </>
+                        ) : (
+                          <>
+                            ✅ Mark All as Delivered
+                          </>
+                        )}
+                      </Button>
+                    )}
+                  </div>
+                </div>
                 {packagesLoading ? (
                   <div className="space-y-2">
                     <Skeleton className="h-10 w-full" />
@@ -373,15 +515,17 @@ export default function InvoiceDetailPage() {
                         <td className="text-right font-medium">Subtotal</td>
                         <td className="text-right">{convertAndFormat(subtotal)}</td>
                       </tr>
-                      <tr>
-                        <td colSpan={2}></td>
-                        <td className="text-right font-medium">Tax</td>
-                        <td className="text-right">{convertAndFormat(totalTax)}</td>
-                      </tr>
+                      {totalTax > 0 && (
+                        <tr>
+                          <td colSpan={2}></td>
+                          <td className="text-right font-medium">Tax</td>
+                          <td className="text-right">{convertAndFormat(totalTax)}</td>
+                        </tr>
+                      )}
                       <tr>
                         <td colSpan={2}></td>
                         <td className="text-right font-bold">Total</td>
-                        <td className="text-right font-bold">{convertAndFormat(total)}</td>
+                        <td className="text-right font-bold">{formatInvoiceTotal(invoice)}</td>
                       </tr>
                     </tbody>
                   </table>
@@ -405,7 +549,7 @@ export default function InvoiceDetailPage() {
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Total Due:</span>
                   <span className="font-bold text-lg">
-                    {convertAndFormat(total)}
+                    {formatInvoiceTotal(invoice)}
                   </span>
                 </div>
                 <Separator />
@@ -460,6 +604,32 @@ export default function InvoiceDetailPage() {
               disabled={updatePackageStatus.isPending}
             >
               {updatePackageStatus.isPending ? "Marking as delivered..." : "Yes, mark as delivered"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Cancel Invoice Dialog */}
+      <Dialog open={showCancelDialog} onOpenChange={setShowCancelDialog}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Cancel Invoice?</DialogTitle>
+            <DialogDescription>
+              Are you sure you want to cancel this invoice? This action cannot be undone. 
+              Cancelled invoices will be excluded from all revenue calculations and statistics.
+              All packages will be unlinked from this invoice and can be included in new invoices.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowCancelDialog(false)}>
+              Keep Invoice
+            </Button>
+            <Button 
+              variant="destructive" 
+              onClick={handleCancelInvoice} 
+              disabled={cancelMutation.isPending}
+            >
+              {cancelMutation.isPending ? 'Cancelling...' : 'Cancel Invoice'}
             </Button>
           </DialogFooter>
         </DialogContent>

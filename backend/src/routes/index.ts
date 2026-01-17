@@ -14,6 +14,7 @@ import paymentsRoutes from './payments-routes';
 import billingRoutes from './billing-routes';
 import importRoutes from './import-routes';
 import autoImportRoutes from './auto-import-routes';
+import { dutyFeesRoutes } from './duty-fees-routes';
 import { extractCompanyId, checkJwt } from '../middleware/auth';
 import { CompanySettingsController } from '../controllers/company-settings-controller';
 import { CompanyAssetsController } from '../controllers/company-assets-controller';
@@ -49,6 +50,14 @@ router.get('/companies/:companyId/public-assets', (req: express.Request, res: ex
   (req as any).companyId = req.params.companyId;
   return companyAssetsController.listPublicAssets(req as any, res, next);
 });
+
+// Import company invitations controller for public routes
+import { CompanyInvitationsController } from '../controllers/company-invitations-controller';
+const companyInvitationsController = new CompanyInvitationsController();
+
+// Public company invitation routes - no authentication required
+router.get('/companies/verify-invitation/:token', companyInvitationsController.verifyInvitation.bind(companyInvitationsController));
+router.post('/companies/register/:token', companyInvitationsController.registerFromInvitation.bind(companyInvitationsController));
 
 // Apply JWT authentication middleware to all other routes
 // JWT middleware check is applied directly to these routes
@@ -88,6 +97,9 @@ protectedRoutes.use('/company-settings', companySettingsRoutes);
 
 // Fees routes - scoped to company
 protectedRoutes.use('/companies/:companyId/fees', feesRoutes);
+
+// Duty fees routes - scoped to company
+protectedRoutes.use('/companies/:companyId/duty-fees', dutyFeesRoutes);
 
 // Billing routes - scoped to company
 protectedRoutes.use('/companies/:companyId/billing', billingRoutes);

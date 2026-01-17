@@ -18,13 +18,17 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { PackageStatus } from "@/lib/api/types"
 import { toast } from "@/components/ui/use-toast"
-import { Pencil, UserPlus } from "lucide-react"
+import { Pencil, UserPlus, Trash2 } from "lucide-react"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useCurrency } from "@/hooks/useCurrency"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
-import { useGenerateInvoice } from '@/hooks/useInvoices'
 import { AssignUserModal } from "@/components/packages/AssignUserModal"
+import { QuickInvoiceDialog } from "@/components/invoices/QuickInvoiceDialog"
 import { useQueryClient } from "@tanstack/react-query"
 import { useUser } from "@/hooks/useUsers"
+import { DutyFeeModal } from "@/components/duty-fee-modal"
+import { useQuery, useMutation } from "@tanstack/react-query"
+import { dutyFeeService } from "@/lib/api/dutyFeeService"
 
 const PACKAGE_STATUS_OPTIONS: PackageStatus[] = [
   "pre_alert",
@@ -57,7 +61,10 @@ export default function AdminPackageDetailPage() {
   const { data: packageData, isLoading, isError, error } = usePackage(id);
   const { data: relatedInvoice, isLoading: isLoadingInvoice, isError: isInvoiceError, error: invoiceError } = useInvoiceByPackageId(id);
   const { data: prealerts, isLoading: isLoadingPrealerts } = usePreAlertsByPackageId(id);
-  
+
+  // Currency conversion
+  const { formatInvoiceTotal } = useCurrency();
+
   // Fetch user data if packageData.userId is available
   const { data: userData, isLoading: isUserLoading } = useUser(
     packageData?.userId || undefined
@@ -70,11 +77,45 @@ export default function AdminPackageDetailPage() {
   const tagsArray = form?.tags ? form.tags.split(',').map((t: string) => t.trim()).filter((t: string) => t) : [];
   const router = useRouter();
   const [showQuickInvoice, setShowQuickInvoice] = useState(false);
-  const generateInvoice = useGenerateInvoice();
   const queryClient = useQueryClient();
   
   // Add state for assign user modal
   const [assignUserModalOpen, setAssignUserModalOpen] = useState(false);
+  
+  // Add state for duty fee modal
+  const [dutyFeeModalOpen, setDutyFeeModalOpen] = useState(false);
+  
+  // Add state for delete confirmation
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [feeToDelete, setFeeToDelete] = useState<any>(null);
+  
+  // Fetch duty fees for this package
+  const { data: dutyFees, isLoading: isDutyFeesLoading } = useQuery({
+    queryKey: ['duty-fees', id],
+    queryFn: () => dutyFeeService.getDutyFeesByPackageId(id),
+    enabled: !!id,
+  });
+
+  // Delete duty fee mutation
+  const deleteDutyFeeMutation = useMutation({
+    mutationFn: (feeId: string) => dutyFeeService.deleteDutyFee(feeId),
+    onSuccess: () => {
+      toast({
+        title: "Success",
+        description: "Duty fee has been removed successfully.",
+      });
+      queryClient.invalidateQueries({ queryKey: ['duty-fees', id] });
+      setDeleteConfirmOpen(false);
+      setFeeToDelete(null);
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to remove duty fee.",
+        variant: "destructive",
+      });
+    },
+  });
 
   if (!packageData) {
     return null;
@@ -155,6 +196,24 @@ export default function AdminPackageDetailPage() {
     // Refresh package data
     queryClient.invalidateQueries({ queryKey: ['packages', 'detail', id] });
   };
+
+  // Handle delete fee button click
+  const handleDeleteFee = (fee: any) => {
+    setFeeToDelete(fee);
+    setDeleteConfirmOpen(true);
+  };
+
+  // Handle confirm delete
+  const handleConfirmDelete = () => {
+    if (feeToDelete) {
+      deleteDutyFeeMutation.mutate(feeToDelete.id);
+    }
+  };
+
+  // Check if package status allows fee modifications
+  const restrictedStatuses = ['ready_for_pickup', 'delivered'];
+  const hasInvoice = relatedInvoice && !isInvoiceError;
+  const canModifyFees = !restrictedStatuses.includes(packageData?.status || '') && !hasInvoice;
 
   if (isLoading) {
     return <Skeleton className="h-96 w-full" />;
@@ -416,10 +475,11 @@ export default function AdminPackageDetailPage() {
             </CardContent>
           </Card>
 
-          {/* Tabs for Related Prealerts and Related Invoice */}
+          {/* Tabs for Related Prealerts, Duty Fees, and Related Invoice */}
           <Tabs defaultValue="prealerts" className="w-full mt-4">
             <TabsList className="mb-2">
               <TabsTrigger value="prealerts">Related Prealerts</TabsTrigger>
+              <TabsTrigger value="duty-fees">Duty Fees</TabsTrigger>
               <TabsTrigger value="invoice">Related Invoice</TabsTrigger>
             </TabsList>
             <TabsContent value="prealerts">
@@ -470,6 +530,124 @@ export default function AdminPackageDetailPage() {
                 </CardContent>
               </Card>
             </TabsContent>
+            
+            <TabsContent value="duty-fees">
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between">
+                  <div>
+                    <CardTitle>Duty Fees</CardTitle>
+                    <CardDescription>Fees associated with this package for customs and duties.</CardDescription>
+                  </div>
+                  {canModifyFees && (
+                    <Button
+                      size="sm"
+                      onClick={() => setDutyFeeModalOpen(true)}
+                      className="bg-green-50 hover:bg-green-100 text-green-700 border-green-200"
+                      variant="outline"
+                    >
+                      Add Duty Fee
+                    </Button>
+                  )}
+                </CardHeader>
+                <CardContent>
+                  {isDutyFeesLoading ? (
+                    <Skeleton className="h-8 w-full" />
+                  ) : dutyFees && dutyFees.length > 0 ? (
+                    <div className="space-y-3">
+                      {dutyFees.map((fee: any) => (
+                        <div key={fee.id} className="border rounded-lg p-4 bg-gray-50">
+                          <div className="flex justify-between items-start">
+                            <div className="space-y-2">
+                              <div>
+                                <span className="font-medium">
+                                  {fee.feeType === 'Other' && fee.customFeeType ? fee.customFeeType : fee.feeType}
+                                </span>
+                                <span className="ml-2 text-sm text-gray-500">
+                                  {fee.currency} {parseFloat(fee.amount).toFixed(2)}
+                                </span>
+                              </div>
+                              {fee.description && (
+                                <p className="text-sm text-gray-600">{fee.description}</p>
+                              )}
+                              <p className="text-xs text-gray-500">
+                                Added on {new Date(fee.createdAt).toLocaleDateString()}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Badge variant="outline">
+                                {fee.currency} {parseFloat(fee.amount).toFixed(2)}
+                              </Badge>
+                              {canModifyFees && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => handleDeleteFee(fee)}
+                                  className="h-8 w-8 p-0 hover:bg-red-50 hover:border-red-200 hover:text-red-600"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                      <div className="pt-3 border-t">
+                        <div className="flex justify-between text-sm font-medium">
+                          <span>Total USD:</span>
+                          <span>
+                            ${dutyFees
+                              .filter((fee: any) => fee.currency === 'USD')
+                              .reduce((sum: number, fee: any) => sum + parseFloat(fee.amount), 0)
+                              .toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-sm font-medium">
+                          <span>Total JMD:</span>
+                          <span>
+                            J${dutyFees
+                              .filter((fee: any) => fee.currency === 'JMD')
+                              .reduce((sum: number, fee: any) => sum + parseFloat(fee.amount), 0)
+                              .toFixed(2)}
+                          </span>
+                        </div>
+                      </div>
+                      {!canModifyFees && (
+                        <div className="pt-3 border-t">
+                          <p className="text-sm text-gray-500 text-center">
+                            {hasInvoice 
+                              ? "Cannot modify duty fees - package has an associated invoice."
+                              : "Cannot modify duty fees - package is ready for pickup or delivered."
+                            }
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center gap-4 py-8">
+                      <p className="text-muted-foreground">No duty fees have been added to this package.</p>
+                      {canModifyFees ? (
+                        <Button
+                          size="sm"
+                          onClick={() => setDutyFeeModalOpen(true)}
+                          className="bg-green-50 hover:bg-green-100 text-green-700 border-green-200"
+                          variant="outline"
+                        >
+                          Add Duty Fee
+                        </Button>
+                      ) : (
+                        <p className="text-sm text-gray-500">
+                          {hasInvoice 
+                            ? "Cannot modify duty fees - package has an associated invoice."
+                            : "Cannot modify duty fees - package is ready for pickup or delivered."
+                          }
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            </TabsContent>
+            
             <TabsContent value="invoice">
               {isLoadingInvoice ? (
                 <Card>
@@ -510,7 +688,7 @@ export default function AdminPackageDetailPage() {
                             variant="outline" 
                             size="sm"
                             className="bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200"
-                            onClick={() => router.push(`/admin/invoices/create?customerId=${packageData.userId}`)}
+                            onClick={() => router.push(`/admin/invoices/create?customerId=${packageData.userId}&packageId=${packageData.id}`)}
                           >
                             Create Invoice
                           </Button>
@@ -539,7 +717,9 @@ export default function AdminPackageDetailPage() {
                       </div>
                       <div>
                         <h3 className="text-sm font-medium text-muted-foreground">Amount</h3>
-                        <p className="text-base font-medium">${relatedInvoice.totalAmount}</p>
+                        <p className="text-base font-medium">
+                          {formatInvoiceTotal(relatedInvoice)}
+                        </p>
                       </div>
                       <div className="flex justify-between items-center">
                         <div>
@@ -580,42 +760,12 @@ export default function AdminPackageDetailPage() {
         </div>
       </div>
       {/* Quick Invoice Dialog */}
-      <Dialog open={showQuickInvoice} onOpenChange={setShowQuickInvoice}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Generate Invoice for this Package?</DialogTitle>
-          </DialogHeader>
-          <div>
-            <p>This will generate an invoice for this package and redirect you to the invoice detail page.</p>
-            {generateInvoice.isError && (
-              <div className="text-red-600 mt-2 text-sm">{generateInvoice.error instanceof Error ? generateInvoice.error.message : 'Failed to generate invoice.'}</div>
-            )}
-          </div>
-          <DialogFooter>
-            <Button
-              onClick={() => {
-                generateInvoice.mutate(
-                  { userId: packageData.userId, packageIds: [packageData.id] } as any,
-                  {
-                    onSuccess: (invoice: any) => {
-                      setShowQuickInvoice(false);
-                      if (invoice && invoice.id) {
-                        router.push(`/admin/invoices/${invoice.id}`);
-                      }
-                    },
-                  }
-                );
-              }}
-              disabled={generateInvoice.isPending}
-            >
-              {generateInvoice.isPending ? 'Generating...' : 'Confirm'}
-            </Button>
-            <Button variant="outline" onClick={() => setShowQuickInvoice(false)} disabled={generateInvoice.isPending}>
-              Cancel
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <QuickInvoiceDialog
+        open={showQuickInvoice}
+        onOpenChange={setShowQuickInvoice}
+        packageId={packageData?.id || null}
+        userId={packageData?.userId || null}
+      />
       {/* Add the AssignUserModal at the end of the component */}
       <AssignUserModal
         open={assignUserModalOpen}
@@ -624,6 +774,62 @@ export default function AdminPackageDetailPage() {
         onSuccess={handleAssignSuccess}
         companyId={packageData?.companyId}
       />
+      
+      {/* Add the DutyFeeModal at the end of the component */}
+      <DutyFeeModal
+        isOpen={dutyFeeModalOpen}
+        onClose={() => setDutyFeeModalOpen(false)}
+        packageId={id}
+        packageStatus={packageData?.status || ''}
+        hasInvoice={hasInvoice}
+      />
+      
+      {/* Delete Confirmation Dialog */}
+      <Dialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Remove Duty Fee</DialogTitle>
+          </DialogHeader>
+          <div className="py-4">
+            <p className="text-sm text-gray-600 mb-4">
+              Are you sure you want to remove this duty fee? This action cannot be undone.
+            </p>
+            {feeToDelete && (
+              <div className="bg-gray-50 rounded-lg p-3 border">
+                <div className="font-medium">
+                  {feeToDelete.feeType === 'Other' && feeToDelete.customFeeType 
+                    ? feeToDelete.customFeeType 
+                    : feeToDelete.feeType}
+                </div>
+                <div className="text-sm text-gray-500">
+                  {feeToDelete.currency} {parseFloat(feeToDelete.amount).toFixed(2)}
+                </div>
+                {feeToDelete.description && (
+                  <div className="text-sm text-gray-600 mt-1">
+                    {feeToDelete.description}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button 
+              variant="outline" 
+              onClick={() => setDeleteConfirmOpen(false)}
+              disabled={deleteDutyFeeMutation.isPending}
+            >
+              Cancel
+            </Button>
+            <Button 
+              variant="destructive" 
+              onClick={handleConfirmDelete}
+              disabled={deleteDutyFeeMutation.isPending}
+            >
+              {deleteDutyFeeMutation.isPending ? "Removing..." : "Remove Fee"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 } 

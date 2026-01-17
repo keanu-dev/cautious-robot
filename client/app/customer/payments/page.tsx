@@ -3,7 +3,6 @@
 import Link from "next/link"
 import { 
   Calendar, 
-  ChevronDown, 
   CreditCard, 
   Download, 
   Eye, 
@@ -11,7 +10,8 @@ import {
   Search, 
   X,
   Loader2,
-  AlertCircle
+  AlertCircle,
+  Trash2
 } from "lucide-react"
 import { useState } from "react"
 
@@ -32,21 +32,8 @@ import {
   SelectTrigger, 
   SelectValue 
 } from "@/components/ui/select"
-import { 
-  Table, 
-  TableBody, 
-  TableCell, 
-  TableHead, 
-  TableHeader, 
-  TableRow 
-} from "@/components/ui/table"
 import { Badge } from "@/components/ui/badge"
-import { 
-  DropdownMenu, 
-  DropdownMenuContent, 
-  DropdownMenuItem, 
-  DropdownMenuTrigger 
-} from "@/components/ui/dropdown-menu"
+import { ResponsiveTable } from "@/components/ui/responsive-table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Separator } from "@/components/ui/separator"
 import { 
@@ -56,7 +43,7 @@ import {
   TooltipTrigger 
 } from "@/components/ui/tooltip"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { useUserPayments, useDownloadPaymentReceipt } from "@/hooks"
+import { useUserPayments, useDownloadPaymentReceipt, useRetryPayment, useDeletePayment } from "@/hooks"
 import { Payment, PaymentFilterParams } from "@/lib/api/types"
 import { useToast } from "@/components/ui/use-toast"
 
@@ -90,6 +77,10 @@ export default function PaymentsPage() {
 
   // Receipt Download mutation
   const downloadReceipt = useDownloadPaymentReceipt();
+  
+  // Retry and Delete payment mutations
+  const retryPayment = useRetryPayment();
+  const deletePayment = useDeletePayment();
   
   // Apply filters when the apply button is clicked
   const applyFilters = () => {
@@ -131,6 +122,56 @@ export default function PaymentsPage() {
       toast({
         title: "Error",
         description: "Failed to download payment receipt. Please try again.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  // Handle retry payment
+  const handleRetryPayment = async (payment: Payment) => {
+    try {
+      const result = await retryPayment.mutateAsync({
+        paymentId: payment.id,
+        responseUrl: `${window.location.origin}/customer/invoices/${payment.invoiceId}`
+      });
+      
+      toast({
+        title: "Payment Retry Initiated",
+        description: "Redirecting to payment gateway...",
+      });
+      
+      // Redirect to the new payment
+      if (result.redirectUrl) {
+        window.location.href = result.redirectUrl;
+      }
+    } catch (error: any) {
+      console.error('Error retrying payment:', error);
+      toast({
+        title: "Error",
+        description: error.message || "Failed to retry payment. Please try again.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  // Handle delete payment
+  const handleDeletePayment = async (payment: Payment) => {
+    if (!confirm(`Are you sure you want to delete this ${payment.status} payment?`)) {
+      return;
+    }
+
+    try {
+      await deletePayment.mutateAsync(payment.id);
+      
+      toast({
+        title: "Payment Deleted",
+        description: "The payment has been successfully deleted.",
+      });
+    } catch (error: any) {
+      console.error('Error deleting payment:', error);
+      toast({
+        title: "Error",
+        description: error.message || "Failed to delete payment. Please try again.",
         variant: "destructive",
       });
     }
@@ -261,34 +302,15 @@ export default function PaymentsPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <h1 className="text-3xl font-bold tracking-tight">Payments</h1>
-        <div className="flex items-center gap-2">
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button disabled>
-                  <CreditCard className="mr-2 h-4 w-4" />
-                  Manage Payment Methods
-                  <Badge variant="outline" className="ml-2 bg-amber-50 text-amber-700 border-amber-200">Coming Soon</Badge>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                <p>Payment methods management will be available in a future release</p>
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-          <Button variant="outline" size="icon">
-            <Download className="h-4 w-4" />
-            <span className="sr-only">Download</span>
-          </Button>
-        </div>
       </div>
 
       <Tabs defaultValue="history" className="w-full" value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="grid w-full grid-cols-2">
-          <TabsTrigger value="history">Payment History</TabsTrigger>
+        <TabsList className="grid w-full grid-cols-3">
+          <TabsTrigger value="history">Transaction History</TabsTrigger>
+          <TabsTrigger value="pending">Pending Payments</TabsTrigger>
           <TabsTrigger value="methods">Payment Methods</TabsTrigger>
         </TabsList>
-        
+
         <TabsContent value="history" className="mt-6">
           <Card>
             <CardHeader>
@@ -373,10 +395,6 @@ export default function PaymentsPage() {
                   }
                 </CardDescription>
               </div>
-              <Button variant="outline" size="sm">
-                <Calendar className="mr-2 h-4 w-4" />
-                Last 90 Days
-              </Button>
             </CardHeader>
             <CardContent>
               {isLoading ? (
@@ -403,74 +421,100 @@ export default function PaymentsPage() {
                   </div>
                 </>
               ) : (
-                <div className="rounded-md border">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead className="w-[120px]">Invoice #</TableHead>
-                        <TableHead>Date</TableHead>
-                        <TableHead>Payment Method</TableHead>
-                        <TableHead>Amount</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead className="text-right">Actions</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {(paymentsData.data ?? []).map((payment: Payment) => (
-                        <TableRow key={payment.id}>
-                          <TableCell className="font-medium">
-                            {payment.invoiceNumber ? (
-                              <Link href={`/customer/invoices/${payment.invoiceId}`} className="text-primary hover:underline">
-                                {payment.invoiceNumber}
-                              </Link>
-                            ) : (
-                              payment.invoiceId
-                            )}
-                          </TableCell>
-                          <TableCell>{formatDate(payment.paymentDate, payment)}</TableCell>
-                          <TableCell>
-                            {formatPaymentMethod(payment.paymentMethod, payment)}
-                          </TableCell>
-                          <TableCell>{formatCurrency(payment.amount, payment)}</TableCell>
-                          <TableCell>
+                <ResponsiveTable
+                  data={paymentsData.data ?? []}
+                  keyExtractor={(payment) => payment.id}
+                  loading={isLoading}
+                  emptyMessage="No payment transactions found. Try adjusting your filters."
+                  columns={[
+                    {
+                      header: "Invoice #",
+                      accessorKey: "invoiceNumber",
+                      className: "w-[120px] font-medium",
+                      cardLabel: "Invoice Number",
+                      cell: (payment) => payment.invoiceNumber ? (
+                        <Link href={`/customer/invoices/${payment.invoiceId}`} className="text-primary hover:underline">
+                          {payment.invoiceNumber}
+                        </Link>
+                      ) : (
+                        payment.invoiceId || "N/A"
+                      )
+                    },
+                    {
+                      header: "Payment Completed",
+                      accessorKey: "paymentDate",
+                      cell: (payment) => payment.status === 'completed' ? formatDate(payment.paymentDate, payment) : 'N/A'
+                    },
+                    {
+                      header: "Date Created",
+                      accessorKey: "createdAt",
+                      hiddenOnMobile: true,
+                      cell: (payment) => new Date(payment.createdAt).toLocaleDateString('en-US', {
+                        month: 'short',
+                        day: 'numeric',
+                        year: 'numeric',
+                      })
+                    },
+                    {
+                      header: "Payment Method",
+                      accessorKey: "paymentMethod",
+                      hiddenOnMobile: true,
+                      cardLabel: "Method",
+                      cell: (payment) => formatPaymentMethod(payment.paymentMethod, payment)
+                    },
+                    {
+                      header: "Amount",
+                      accessorKey: "amount",
+                      cell: (payment) => formatCurrency(payment.amount, payment)
+                    },
+                    {
+                      header: "Status",
+                      accessorKey: "status",
+                      cell: (payment) => {
+                        const meta = payment.meta as Record<string, any> | undefined;
+                        const wiPayCallback = meta?.wiPayCallback;
+                        const transactionId = payment.transactionId || wiPayCallback?.transaction_id;
+                        
+                        return (
+                          <div className="flex flex-col gap-1">
                             <Badge className={getStatusBadgeColor(payment.status)}>
                               {formatStatusLabel(payment.status)}
                             </Badge>
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <Button variant="ghost" size="sm">
-                                  Actions <ChevronDown className="ml-2 h-4 w-4" />
-                                </Button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                {payment.invoiceId && (
-                                  <DropdownMenuItem asChild>
-                                    <Link href={`/customer/invoices/${payment.invoiceId}`}>
-                                      <Eye className="mr-2 h-4 w-4" />
-                                      View Invoice
-                                    </Link>
-                                  </DropdownMenuItem>
-                                )}
-                                <DropdownMenuItem onClick={() => handleDownloadReceipt(payment.id)}>
-                                  <Download className="mr-2 h-4 w-4" />
-                                  {downloadReceipt.isPending ? 'Downloading...' : 'Download Receipt'}
-                                </DropdownMenuItem>
-                                {payment.status === "completed" && payment.amount > 0 && (
-                                  <DropdownMenuItem disabled>
-                                    <X className="mr-2 h-4 w-4" />
-                                    Request Refund
-                                  </DropdownMenuItem>
-                                )}
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
+                            {payment.paymentMethod === 'online' && meta?.currency && (
+                              <span className="text-xs text-muted-foreground">
+                                {meta.currency} • {transactionId ? `TX: ${transactionId.slice(-8)}` : 'WiPay'}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      }
+                    }
+                  ]}
+                  actions={[
+                    {
+                      label: "View Invoice",
+                      href: (payment) => `/customer/invoices/${payment.invoiceId}`,
+                      icon: Eye,
+                      hidden: (payment) => !payment.invoiceId
+                    },
+                    {
+                      label: "Retry Payment",
+                      onClick: (payment) => handleRetryPayment(payment),
+                      icon: CreditCard,
+                      hidden: (payment) => !(payment.status === "pending" || payment.status === "failed")
+                    },
+                    {
+                      label: "Request Refund",
+                      onClick: (payment) => {
+                        // Handle refund request
+                        console.log("Request refund for payment:", payment.id);
+                      },
+                      icon: X,
+                      disabled: () => true, // Currently disabled
+                      hidden: (payment) => !(payment.status === "completed" && payment.amount > 0)
+                    }
+                  ]}
+                />
               )}
             </CardContent>
             <CardFooter className="border-t px-6 py-4">
@@ -500,6 +544,101 @@ export default function PaymentsPage() {
                 </div>
               </div>
             </CardFooter>
+          </Card>
+        </TabsContent>
+        
+        <TabsContent value="pending" className="mt-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Pending Payments</CardTitle>
+              <CardDescription>Manage your pending and failed payment attempts.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {isLoading ? (
+                <div className="flex justify-center items-center py-8">
+                  <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                </div>
+              ) : !paymentsData?.data || paymentsData.data.filter(p => p.status === 'pending' || p.status === 'failed').length === 0 ? (
+                <div className="text-center py-8 text-muted-foreground">
+                  No pending payments found.
+                </div>
+              ) : (
+                <ResponsiveTable
+                  data={paymentsData.data.filter(p => p.status === 'pending' || p.status === 'failed')}
+                  keyExtractor={(payment) => payment.id}
+                  loading={isLoading}
+                  emptyMessage="No pending payments found."
+                  columns={[
+                    {
+                      header: "Invoice",
+                      accessorKey: "invoiceId",
+                      cell: (payment) => (
+                        <Link href={`/customer/invoices/${payment.invoiceId}`} className="text-primary hover:underline">
+                          {payment.invoiceNumber || payment.invoiceId.slice(0, 8)}
+                        </Link>
+                      )
+                    },
+                    {
+                      header: "Amount",
+                      accessorKey: "amount",
+                      cell: (payment) => {
+                        const meta = payment.meta as Record<string, any> | undefined;
+                        const currency = meta?.currency || 'USD';
+                        const symbol = currency === 'JMD' ? 'J$' : '$';
+                        return `${symbol}${parseFloat(payment.amount.toString()).toFixed(2)}`;
+                      }
+                    },
+                    {
+                      header: "Status",
+                      accessorKey: "status",
+                      cell: (payment) => {
+                        const meta = payment.meta as Record<string, any> | undefined;
+                        const wiPayCallback = meta?.wiPayCallback;
+                        const transactionId = payment.transactionId || wiPayCallback?.transaction_id;
+                        
+                        return (
+                          <div className="flex flex-col gap-1">
+                            <Badge 
+                              variant={payment.status === 'failed' ? 'destructive' : 'secondary'}
+                            >
+                              {payment.status.charAt(0).toUpperCase() + payment.status.slice(1)}
+                            </Badge>
+                            {payment.paymentMethod === 'online' && meta?.currency && (
+                              <span className="text-xs text-muted-foreground">
+                                {meta.currency} • {transactionId ? `TX: ${transactionId.slice(-8)}` : 'WiPay'}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      }
+                    },
+                    {
+                      header: "Date",
+                      accessorKey: "createdAt",
+                      cell: (payment) => new Date(payment.createdAt).toLocaleDateString()
+                    },
+                    {
+                      header: "Transaction ID",
+                      accessorKey: "transactionId",
+                      cell: (payment) => payment.transactionId || 'N/A',
+                      hiddenOnMobile: true
+                    }
+                  ]}
+                  actions={[
+                    {
+                      label: "Retry Payment",
+                      onClick: (payment) => handleRetryPayment(payment),
+                      icon: CreditCard
+                    },
+                    {
+                      label: "Delete",
+                      onClick: (payment) => handleDeletePayment(payment),
+                      variant: "destructive" as const
+                    }
+                  ]}
+                />
+              )}
+            </CardContent>
           </Card>
         </TabsContent>
         

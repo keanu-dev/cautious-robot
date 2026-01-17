@@ -43,6 +43,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useCurrency } from "@/hooks/useCurrency";
 import { SupportedCurrency } from "@/lib/api/types";
+import { CurrencySelector } from "@/components/ui/currency-selector";
 
 export default function AdminCustomerViewPage() {
   const params = useParams();
@@ -54,7 +55,7 @@ export default function AdminCustomerViewPage() {
   const [companyId, setCompanyId] = useState<string | undefined>(params.companyId as string | undefined);
 
   // Currency conversion
-  const { selectedCurrency, setSelectedCurrency, convertAndFormat, convert } = useCurrency();
+  const { selectedCurrency, setSelectedCurrency, convertAndFormat, convert, formatInvoiceTotal } = useCurrency();
 
   // Profile
   const { data: user, isLoading: userLoading, error: userError } = useUser(userId);
@@ -733,18 +734,11 @@ export default function AdminCustomerViewPage() {
           </div>
           {tab === "invoices" && (
             <div className="flex items-center gap-2">
-              <Select
+              <CurrencySelector
                 value={selectedCurrency}
-                onValueChange={(value: SupportedCurrency) => setSelectedCurrency(value)}
-              >
-                <SelectTrigger className="w-[100px]">
-                  <SelectValue placeholder="Currency" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="USD">USD ($)</SelectItem>
-                  <SelectItem value="JMD">JMD (J$)</SelectItem>
-                </SelectContent>
-              </Select>
+                onValueChange={setSelectedCurrency}
+                size="sm"
+              />
             </div>
           )}
         </div>
@@ -1058,7 +1052,7 @@ function EnhancedDataTable({ type, data, loading, error, formatDate, formatCurre
         return [
           { key: 'trackingNumber', label: 'Tracking Number', render: (row: any) => <Link className="text-primary underline" href={`/admin/packages/${row.id}`}>{row.trackingNumber}</Link> },
           { key: 'status', label: 'Status', render: (row: any) => <StatusBadge status={row.status} /> },
-          { key: 'weight', label: 'Weight', render: (row: any) => row.weight ? `${row.weight} kg` : '-' },
+          { key: 'weight', label: 'Weight', render: (row: any) => row.weight ? `${row.weight} lbs` : '-' },
           { key: 'receivedDate', label: 'Received', render: (row: any) => formatDate?.(row.receivedDate) },
         ];
       case 'prealert':
@@ -1098,7 +1092,7 @@ function EnhancedDataTable({ type, data, loading, error, formatDate, formatCurre
           { key: 'invoiceNumber', label: 'Invoice #', render: (row: any) => <Link className="text-primary underline" href={`/admin/invoices/${row.id}`}>{row.invoiceNumber}</Link> },
           { key: 'status', label: 'Status', render: (row: any) => <StatusBadge status={row.status} type="invoice" /> },
           { key: 'totalAmount', label: 'Total', render: (row: any) => {
-            return formatCurrency?.(row.totalAmount || row.amount);
+            return formatInvoiceTotal(row);
           }},
           { key: 'issueDate', label: 'Issued', render: (row: any) => formatDate?.(row.issueDate || row.createdAt) },
           { key: 'actions', label: 'Actions', render: (row: any) => 
@@ -1266,7 +1260,7 @@ function EnhancedDataTableWithQuickInvoice(props: any) {
   const columns = [
     { key: 'trackingNumber', label: 'Tracking Number', render: (row: any) => <Link className="text-primary underline" href={`/admin/packages/${row.id}`}>{row.trackingNumber}</Link> },
     { key: 'status', label: 'Status', render: (row: any) => <StatusBadge status={row.status} /> },
-    { key: 'weight', label: 'Weight', render: (row: any) => row.weight ? `${row.weight} kg` : '-' },
+    { key: 'weight', label: 'Weight', render: (row: any) => row.weight ? `${row.weight} lbs` : '-' },
     { key: 'receivedDate', label: 'Received', render: (row: any) => props.formatDate?.(row.receivedDate) },
     { key: 'actions', label: 'Actions', render: (row: any) => (
       <Button size="sm" variant="outline" onClick={() => props.onQuickInvoice(row.id)}>

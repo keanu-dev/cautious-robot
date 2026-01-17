@@ -16,11 +16,13 @@ import { Input } from "@/components/ui/input"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import { FormFieldFeedback } from "@/components/ui/form-field-feedback"
+import { LoginRedirectModal } from "@/components/ui/login-redirect-modal"
 import { cn } from "@/lib/utils"
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog"
 
 // Import the registration schema
 import { registrationSchema, type RegistrationFormValues } from "@/lib/validations/auth"
+import { FloatingPortalButton } from "@/components/ui/floating-portal-button"
 
 export default function RegisterPage() {
   const [showPassword, setShowPassword] = useState(false)
@@ -132,7 +134,7 @@ export default function RegisterPage() {
         <div className="relative z-10">
           <div className="mb-8 w-48">
             <Image
-              src={companyLogo || "/placeholder.svg?key=e5zuj"}
+              src={companyLogo || "/logo-background.png?key=e5zuj"}
               alt={companyName ? `${companyName} Logo` : "SparrowX Logo"}
               width={180}
               height={60}
@@ -572,6 +574,9 @@ export default function RegisterPage() {
           © {new Date().getFullYear()} SparrowX. All rights reserved.
         </div>
       </div>
+      
+      {/* Floating Portal Button */}
+      <FloatingPortalButton />
     </div>
   )
 }

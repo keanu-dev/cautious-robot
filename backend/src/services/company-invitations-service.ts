@@ -61,7 +61,7 @@ export class CompanyInvitationsService {
     await this.companyInvitationsRepo.create(invitation);
 
     // Send invitation email
-    const invitationLink = `${process.env.APP_BASE_URL}/register/company/invite?token=${token}`;
+    const invitationLink = `${process.env.CLIENT_URL}/register/company/invite?token=${token}`;
     
     await this.emailService.sendCompanyInvitation(
       data.email,
@@ -190,7 +190,7 @@ export class CompanyInvitationsService {
     });
     
     // Generate the invitation link
-    const invitationLink = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/register/company/invite?token=${invitation.token}`;
+    const invitationLink = `${process.env.CLIENT_URL || 'http://localhost:3000'}/register/company/invite?token=${invitation.token}`;
     
     // Send email
     await this.emailService.sendCompanyInvitation(
